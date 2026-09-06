@@ -73,6 +73,8 @@ export interface QueueEngineOptions {
    * sitting through it. Defaults to `ITEM_DEADLINE_MS`.
    */
   readonly itemDeadlineMs?: number;
+  /** Covers URL redirects, rate-limit waits and all metadata fallback routes. */
+  readonly resolveDeadlineMs?: number;
   /** Move on if a transfer stops advancing, even while yt-dlp prints retries. */
   readonly downloadStallMs?: number;
   /**
@@ -111,16 +113,13 @@ export interface QueueEngineOptions {
  * a download and started being a blockage.
  */
 export const ITEM_DEADLINE_MS = 8 * 60_000;
+export const RESOLVE_DEADLINE_MS = 90_000;
 
 /**
  * The total one video may cost the queue, across every attempt it gets.
  *
- * This is the number that answers "and then what happens when the queue
- * reaches the failures?". Attempts are capped individually by
- * `ITEM_DEADLINE_MS`, but four automatic attempts plus the end-of-run sweep is
- * five of them, and five capped attempts still add up to most of an hour on a
- * single link. This makes the guarantee whole: a video that has spent this
- * long is set aside, and the queue moves on to the next one for good.
+ * The three-attempt cap also shares this network time budget. Slow failures
+ * can run out of time before using every retry; fast failures retain theirs.
  *
  * Set aside, not thrown away. The row stays, with what happened on it, and
  * pressing Retry gives it a fresh budget — because a person asking again is
@@ -586,6 +585,16 @@ export class QueueEngine {
     this.controllers.set(row.id, controller);
     this.watchdogs.set(row.id, this.armWatchdog(row.id, controller, this.itemDeadlineMs, 'download'));
 
+    const resolveMs = this.options.resolveDeadlineMs ?? RESOLVE_DEADLINE_MS;
+    const resolveTimer = setTimeout(() => {
+      if (controller.signal.aborted || this.options.queueItems.findById(row.id)?.status !== 'resolving') return;
+      this.log.warn({ itemId: row.id, afterMs: resolveMs }, 'resolving timed out; moving to the next video');
+      this.allowances.set(row.id, resolveMs);
+      this.timedOut.add(row.id);
+      controller.abort();
+    }, resolveMs);
+    resolveTimer.unref?.();
+
     const stallMs = this.options.downloadStallMs ?? 90_000;
     const stallTimer = setInterval(() => {
       const activity = this.transferActivity.get(row.id);
@@ -612,6 +621,7 @@ export class QueueEngine {
       this.disarmWatchdog(row.id);
       this.handleFailure(row, err);
     } finally {
+      clearTimeout(resolveTimer);
       clearInterval(stallTimer);
       controller.signal.removeEventListener('abort', onAbort);
       this.transferActivity.delete(row.id);
@@ -898,6 +908,7 @@ export class QueueEngine {
       );
     } else {
       const looked = await this.lookUp(row, signal, cached);
+      throwIfAborted(signal);
       normalized = looked.normalized;
       alreadyResolved = looked.resolved;
       this.noteStage(row.id, 'resolve', 'done');
@@ -1534,12 +1545,12 @@ export class QueueEngine {
       // Never "0 seconds": a window shorter than a second is a number nobody
       // can act on, and it reads as the app not having tried at all.
       const said =
-        minutes >= 1
+        minutes >= 2
           ? `${Math.round(minutes)} minute${Math.round(minutes) === 1 ? '' : 's'}`
           : `${Math.max(1, Math.round(window / 1_000))} second${Math.max(1, Math.round(window / 1_000)) === 1 ? '' : 's'}`;
       appError = new AppError(
         'NETWORK_ERROR',
-        `Gave up after ${said} without finishing. Moved to the back of the queue to try again later.`,
+        `${this.options.queueItems.findById(row.id)?.status === 'resolving' ? 'Resolving timed out' : 'Gave up'} after ${said} without finishing. The queue will continue with other videos.`,
       );
     }
 
@@ -1585,14 +1596,6 @@ export class QueueEngine {
 
     /**
      * Out of budget: retried enough, and stopping is the point.
-     *
-     * The attempt ladder alone cannot make this promise. Four automatic
-     * attempts plus the end-of-run sweep is five, and five of them at the
-     * per-attempt limit still add up to most of an hour on one link — so a
-     * batch that had correctly downloaded everything healthy would reach its
-     * failures and sit on them for the rest of the afternoon, which is the
-     * whole complaint reappearing at the end of the queue instead of the
-     * start.
      *
      * A time budget stops that without punishing the failures a retry actually
      * fixes: a link that fails in two seconds has spent almost nothing and
@@ -2212,6 +2215,8 @@ export class QueueEngine {
           row.status === 'failed' &&
           row.error_code &&
           describeError(row.error_code).userRetryable &&
+          // The end-of-run sweep shares the same cap: never a fourth attempt.
+          row.attempt_count < MAX_RETRIES + 1 &&
           // A video that used its whole time budget has been set aside on
           // purpose. Sweeping it back in is the queue undoing its own decision
           // and settling down on it again for another quarter of an hour,
@@ -2225,16 +2230,8 @@ export class QueueEngine {
           'end of run: giving the failures one more attempt',
         );
 
-        /**
-         * One attempt, not a second ladder.
-         *
-         * `attemptCount` is deliberately left where it is rather than reset
-         * the way a manual retry resets it. These items have already spent
-         * their 2s/8s/30s budget, so carrying the count forward means the next
-         * failure is final: `decideRetry` sees the budget is gone and stops.
-         * Resetting it would turn every transient failure in a batch into
-         * eight attempts and eighty seconds of backoff.
-         */
+        // Preserve attemptCount: the sweep may spend remaining attempts,
+        // but only a manual Retry can reset the budget.
         for (const row of retryable) {
           this.update(row.id, { status: 'queued', progress: 0, startedAt: null, finishedAt: null, errorDetail: null });
           this.emitItem(this.options.queueItems.findById(row.id));

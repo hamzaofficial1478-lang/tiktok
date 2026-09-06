@@ -142,7 +142,7 @@ describe('a question the app can no longer ask', () => {
    */
   it('announces a batch that was picked up from disk, and sweeps its failures', async () => {
     harness = createHarness({ config: { concurrency: 1 } });
-    harness.pipeline.failFor(awemeIdFor(2), ['NETWORK_ERROR', 'NETWORK_ERROR', 'NETWORK_ERROR', 'NETWORK_ERROR']);
+    harness.pipeline.failFor(awemeIdFor(2), ['EXTRACTOR_FAILED']);
     harness.engine.addLinks([makeUrl(1), makeUrl(2)]);
     await harness.engine.stop();
 
@@ -155,12 +155,10 @@ describe('a question the app can no longer ask', () => {
     await vi.waitFor(() => {
       expect(harness.events.some((e) => e.type === 'batch-complete')).toBe(true);
     });
-    // The sweep is behind the same guard, so it comes back with the event: the
-    // ladder's four attempts, and then the one at the end of the run that this
-    // link needed. Without the adoption it stayed failed and was never asked
-    // again.
+    // A non-transient but user-retryable error still gets its one sweep,
+    // provided it has not used the shared attempt budget.
     await vi.waitFor(() => expect(next.getSnapshot()[1]?.status).toBe('completed'));
-    expect(harness.pipeline.attempts.filter((id) => id === awemeIdFor(2))).toHaveLength(5);
+    expect(harness.pipeline.attempts.filter((id) => id === awemeIdFor(2))).toHaveLength(2);
   });
 
   it('does not announce batches that were already finished before the restart', async () => {

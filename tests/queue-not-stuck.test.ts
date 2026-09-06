@@ -50,14 +50,13 @@ describe('a failing link does not hold up the ones behind it', () => {
 
     harness.engine.addLinks([0, 1, 2].map(makeUrl));
     harness.engine.start();
-    await vi.waitFor(() => {
-      expect(harness.engine.getSnapshot().every((i) => i.status === 'completed')).toBe(true);
-    });
+    await harness.engine.whenIdle();
+    expect(harness.engine.getSnapshot().map((i) => i.status)).toEqual(['failed', 'completed', 'completed']);
 
     const order = harness.pipeline.attempts;
     // Both healthy links are tried before the failure's second attempt.
     expect(order.slice(0, 3)).toEqual([0, 1, 2].map(awemeIdFor));
-    expect(order.filter((id) => id === awemeIdFor(0))).toHaveLength(4);
+    expect(order.filter((id) => id === awemeIdFor(0))).toHaveLength(3);
   });
 
   /**
@@ -336,8 +335,8 @@ describe('the total time one video may cost', () => {
     await vi.waitFor(() => expect(harness.engine.getSnapshot()[0]?.finishedAt).not.toBeNull(), { timeout: 5_000 });
 
     // A failure that costs nothing is exactly the kind a retry fixes, so the
-    // budget must not take its attempts away: the full ladder plus the sweep.
-    expect(harness.engine.getSnapshot()[0]?.attemptCount).toBe(MAX_RETRIES + 2);
+    // budget must not take its attempts away: one initial try and two retries.
+    expect(harness.engine.getSnapshot()[0]?.attemptCount).toBe(MAX_RETRIES + 1);
   });
 
   it('charges the time to the row, so a restart cannot start the hour over', async () => {

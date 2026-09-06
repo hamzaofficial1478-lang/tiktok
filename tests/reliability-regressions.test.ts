@@ -10,6 +10,7 @@ import { Ffprobe } from '@main/media/ffprobe';
 import { EMPTY_CAPABILITIES } from '@main/media/capabilities';
 import { DEFAULT_CONFIG } from '@shared/config-schema';
 import type { ProcessRunner } from '@main/resolve/process-runner';
+import { RESOLVE_DEADLINE_MS } from '@main/queue/queue-engine';
 
 let harness: Harness | undefined;
 let directory: string | undefined;
@@ -17,11 +18,64 @@ afterEach(async () => {
   await harness?.engine.stop();
   harness?.close();
   harness = undefined;
+  vi.useRealTimers();
   if (directory) rmSync(directory, { recursive: true, force: true });
   directory = undefined;
 });
 
 describe('download reliability regressions', () => {
+  it('finishes the other nine videos when resolving never returns, with only two retries', async () => {
+    vi.useFakeTimers();
+    harness = createHarness({ config: { concurrency: 1 } });
+    const normal = harness.extractor.resolve.bind(harness.extractor);
+    let attempts = 0;
+    const abandoned: (() => void)[] = [];
+    vi.spyOn(harness.extractor, 'resolve').mockImplementation((url) => {
+      if (url !== makeUrl(1)) return normal(url);
+      attempts++;
+      // Ignore cancellation, then deliver the stale result after the batch ends.
+      return new Promise((resolve) => abandoned.push(() => { void normal(url).then(resolve); }));
+    });
+    harness.engine.addLinks(Array.from({ length: 10 }, (_, i) => makeUrl(i + 1)));
+    harness.engine.start();
+    await vi.advanceTimersByTimeAsync(RESOLVE_DEADLINE_MS - 1);
+    expect(harness.pipeline.processed).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(harness.pipeline.processed).toEqual(Array.from({ length: 9 }, (_, i) => awemeIdFor(i + 2)));
+    await vi.runAllTimersAsync();
+    await harness.engine.whenIdle();
+    expect(attempts).toBe(3);
+    const failed = harness.engine.getSnapshot()[0]!;
+    expect(failed.status).toBe('failed');
+    expect(failed.attemptCount).toBe(3);
+    expect(failed.errorDetail).toContain('Resolving timed out');
+    expect(failed.nextAttemptAt).toBeNull();
+    for (const finish of abandoned) finish();
+    await vi.runAllTimersAsync();
+    expect(harness.engine.getSnapshot()[0]).toEqual(failed);
+    expect(harness.pipeline.processed).toHaveLength(9);
+    expect(harness.restart().requeueInterruptedRetries()).toBe(0);
+  });
+
+  it('ends the resolving limit once a healthy transfer starts', async () => {
+    vi.useFakeTimers();
+    harness = createHarness();
+    const normal = harness.pipeline.process.bind(harness.pipeline);
+    vi.spyOn(harness.pipeline, 'process').mockImplementation(async (input) => {
+      for (let bytes = 1; bytes <= 4; bytes++) {
+        await new Promise((resolve) => setTimeout(resolve, 30_000));
+        input.onProgress({ bytesDone: bytes, bytesTotal: 4, speed: 1, etaMs: 0 });
+      }
+      return normal(input);
+    });
+    harness.engine.addLinks([makeUrl(1)]);
+    harness.engine.start();
+    await vi.runAllTimersAsync();
+    await harness.engine.whenIdle();
+    expect(harness.engine.getSnapshot()[0]?.status).toBe('completed');
+    expect(harness.pipeline.attempts).toHaveLength(1);
+  });
+
   it('applies skip-all only to duplicates, allowing new videos in the same batch', async () => {
     harness = createHarness();
     seedHistory(harness, awemeIdFor(1));

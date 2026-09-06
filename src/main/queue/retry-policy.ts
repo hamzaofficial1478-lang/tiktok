@@ -1,21 +1,14 @@
 import { isAutoRetryable, type ErrorCode } from '@shared/errors';
 
 /**
- * Retry policy — spec section 8: "3 attempts, exponential backoff at
- * 2s / 8s / 30s with jitter. Retry only on transient errors … Never retry on
- * 404, private, deleted, region-blocked, or unsupported media."
- *
- * Interpretation worth confirming: three delays are listed, so this treats it
- * as three *retries* after the initial attempt (four executions at worst),
- * with each retry taking the next delay. Reading it as three total executions
- * would leave the 30s delay unreachable. MAX_RETRIES is the single constant to
- * change if the other reading is intended.
+ * One initial attempt and at most two automatic retries, including the
+ * end-of-run sweep. A manual Retry starts a fresh budget.
  *
  * Which errors retry is not decided here — it is read from the taxonomy's
  * `autoRetry` flag, so there is exactly one place that knows a deleted video
  * must never consume a retry.
  */
-export const RETRY_DELAYS_MS: readonly number[] = [2_000, 8_000, 30_000];
+export const RETRY_DELAYS_MS: readonly number[] = [2_000, 8_000];
 export const MAX_RETRIES = RETRY_DELAYS_MS.length;
 
 /** Proportion of the delay to jitter by, ± — spreads a batch's retries out. */

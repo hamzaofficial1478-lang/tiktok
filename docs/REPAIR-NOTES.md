@@ -2,6 +2,32 @@
 
 Reviewed branch: `claude/tiktok-downloader-desktop-0bsyo1`, starting at `e72b5b1`.
 
+## Follow-up: resolving stalls — 6 September 2026
+
+The resolving stage previously shared the eight-minute item deadline. It had
+no short deadline covering redirects, rate-limit waits and the entire extractor
+chain. The retry policy also allowed three retries plus another end-of-batch
+attempt. Both made failed links take much longer than the requested two retries.
+
+- Resolving now stops after 90 seconds per attempt, freeing the worker even if
+  the dependency ignores cancellation. Healthy transfers retain their separate
+  progress and processing limits.
+- At most two automatic retries follow the initial attempt. The end-of-batch
+  sweep and restart recovery cannot bypass that cap. Manual Retry resets it.
+- Timeout messages identify resolving, report 90 seconds accurately, and do not
+  promise another retry after the automatic attempts are exhausted.
+- Validation: 1,044 offline tests passed (five skipped); TypeScript and production
+  builds passed with the same sandbox configuration-loader workaround below.
+  A ten-video regression freezes the first resolver, verifies the other nine
+  complete, verifies exactly three attempts, rejects late results, and checks
+  that restarting cannot reopen the exhausted retry budget. A real download of
+  the original screenshot video and its duplicate-skip check also passed.
+
+The latest failures were reported on another PC. Its installed commit and error
+log have been requested; the cause of its repeated TikTok failures is not yet
+confirmed. This local PC's Desktop/tiktok checkout was still at e72b5b1 when
+inspected, but that does not establish the other PC's installed version.
+
 The app uses an Electron interface, a SQLite-backed queue and download ledger,
 yt-dlp for TikTok extraction and transfer, and optional ffmpeg processing. Saved
 creator runs list profiles and filter their video IDs through the ledger;

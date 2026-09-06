@@ -40,9 +40,8 @@ describe('retries (section 8)', () => {
     await vi.waitFor(() => {
       const item = harness.engine.getSnapshot()[0];
       expect(item?.status).toBe('failed');
-      // The ladder's four attempts, plus the single end-of-run sweep that
-      // runs once the rest of the batch has finished.
-      expect(item?.attemptCount).toBe(MAX_RETRIES + 2);
+      // The sweep cannot grant another attempt after the two retries.
+      expect(item?.attemptCount).toBe(MAX_RETRIES + 1);
     });
 
     // The sweep spends no backoff: its whole premise is that the time taken by
@@ -51,11 +50,11 @@ describe('retries (section 8)', () => {
     expect(harness.engine.getSnapshot()[0]?.errorCode).toBe('NETWORK_ERROR');
   });
 
-  it('retries the failures once at the end of the run, without holding up the rest', async () => {
+  it('retries a recoverable failure without holding up the rest', async () => {
     harness = createHarness();
     // Fails on the first pass and succeeds on the second — the "press refresh
     // and it works" case, automated.
-    harness.pipeline.failFor(awemeIdFor(1), Array.from({ length: 4 }, () => 'NETWORK_ERROR' as const));
+    harness.pipeline.failFor(awemeIdFor(1), Array.from({ length: 2 }, () => 'NETWORK_ERROR' as const));
 
     harness.engine.addLinks([makeUrl(1), makeUrl(2), makeUrl(3)]);
     harness.engine.start();

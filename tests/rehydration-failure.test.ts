@@ -84,18 +84,18 @@ describe('what the queue does with it', () => {
     expect(harness.clock.sleeps).toContain(2_000);
   });
 
-  it('sweeps it at the end of the run when the retries are spent', async () => {
+  it('leaves it failed after two retries instead of adding a sweep attempt', async () => {
     harness = createHarness();
-    // Four failures exhausts the ladder; the fifth attempt is the sweep.
+    // This would succeed on a fifth try, but automatic retries must stop sooner.
     harness.extractor.failFor(awemeIdFor(1), Array.from({ length: 4 }, () => 'RESOLVE_FAILED' as const));
 
     harness.engine.addLinks([makeUrl(1), makeUrl(2)]);
     harness.engine.start();
-    await vi.waitFor(() => expect(harness.engine.getSnapshot()[0]?.status).toBe('completed'));
+    await harness.engine.whenIdle();
 
-    // The link that failed did not hold up the one behind it, and it still
-    // ended up downloaded rather than sitting failed with a Retry button.
-    expect(harness.pipeline.processed).toContain(awemeIdFor(1));
+    expect(harness.engine.getSnapshot()[0]?.status).toBe('failed');
+    expect(harness.engine.getSnapshot()[0]?.attemptCount).toBe(3);
+    expect(harness.pipeline.processed).not.toContain(awemeIdFor(1));
     expect(harness.pipeline.processed).toContain(awemeIdFor(2));
   });
 
