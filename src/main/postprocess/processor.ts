@@ -1,4 +1,4 @@
-import { existsSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import type { Logger } from 'pino';
 import { AppError } from '@shared/errors';
@@ -6,6 +6,7 @@ import type { SourceStrategy, WatermarkMode, OutroMode, EncodeQuality } from '@s
 import type { MediaCapabilities } from '@shared/ipc/contract';
 import type { ProcessRunner } from '../resolve/process-runner';
 import type { Ffprobe } from '../media/ffprobe';
+import { replaceFile } from '../media/replace-file';
 import { detectWatermark } from './watermark-detector';
 import { detectOutro, planTrim } from './outro-detector';
 import { sampleOutroSignals, sampleWatermarkRegions } from './frame-sampler';
@@ -370,7 +371,7 @@ export class PostProcessor {
 
       // Replace only after ffmpeg succeeded, so a failure leaves the original
       // intact rather than a half-written file under the user's filename.
-      renameSync(outputPath, input.filePath);
+      await replaceFile(outputPath, input.filePath, { log: this.options.log });
     } finally {
       rmSync(outputPath, { force: true });
       for (const mask of maskPaths) rmSync(mask, { force: true });

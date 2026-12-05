@@ -287,9 +287,24 @@ export function planColourCorrection(stats: ColourStats | null, strength = 1): C
   }
 
   /**
-   * `eq`'s arithmetic, done by `lutyuv`: each plane is a straight line pivoting
-   * on mid-grey. lutyuv clips to 0-255 itself, so no clip() (whose commas would
-   * split the filter chain). `format` first, because the constants assume 8-bit.
+   * A colour cast, corrected towards neutral rather than towards a guess: the
+   * average chroma is moved half way back to neutral, capped, and only when the
+   * drift is large enough to be a cast rather than a scene full of sky or skin.
+   * This used `colorbalance`, which works in RGB and was most of the encode
+   * time, enough to push a one-minute video past the conversion's time limit.
+   */
+  const castShift = (drift: number): number =>
+    Math.abs(drift) > LIMITS.castThreshold ? (-clamp(drift, LIMITS.maxCastShift) / 2) * strength : 0;
+  // U carries blue-yellow, V red-cyan; positive is blue or red.
+  const uShift = castShift(stats.uMean - 128);
+  const vShift = castShift(stats.vMean - 128);
+  if (uShift !== 0 || vShift !== 0) notes.push('colour cast neutralised');
+
+  /**
+   * `eq`'s arithmetic plus the cast shift, done by one `lutyuv`: each plane is a
+   * straight line pivoting on mid-grey. lutyuv clips to 0-255 itself, so no
+   * clip() (whose commas would split the filter chain). `format` first, because
+   * the constants assume 8-bit.
    */
   const line = (gain: number, lift: number): string => {
     const offset = 128 * (1 - gain) + lift;
@@ -297,35 +312,10 @@ export function planColourCorrection(stats: ColourStats | null, strength = 1): C
   };
   const planes = [
     contrast !== 1 || brightness !== 0 ? `y=${line(contrast, brightness * 255)}` : null,
-    saturation !== 1 ? `u=${line(saturation, 0)}:v=${line(saturation, 0)}` : null,
+    saturation !== 1 || uShift !== 0 ? `u=${line(saturation, uShift)}` : null,
+    saturation !== 1 || vShift !== 0 ? `v=${line(saturation, vShift)}` : null,
   ].filter(Boolean);
-  const levels = planes.length > 0 ? `format=yuv420p,lutyuv=${planes.join(':')}` : null;
-
-  /**
-   * A colour cast, corrected towards neutral rather than towards a guess.
-   *
-   * `colorbalance` nudges the channels; the shift is a fraction of how far the
-   * average chroma has drifted from neutral, capped, and only applied when the
-   * drift is large enough to be a cast rather than the scene simply containing
-   * a lot of sky or skin.
-   */
-  const uDrift = stats.uMean - 128;
-  const vDrift = stats.vMean - 128;
-  const casts: string[] = [];
-  if (Math.abs(uDrift) > LIMITS.castThreshold) {
-    // U carries blue-yellow: positive U is blue, so correct the other way.
-    const amount = -clamp(uDrift, LIMITS.maxCastShift) / 128 / 2 / (1 / strength);
-    if (Math.abs(amount) > 0.01) casts.push(`bm=${round(amount)}`);
-  }
-  if (Math.abs(vDrift) > LIMITS.castThreshold) {
-    // V carries red-cyan.
-    const amount = -clamp(vDrift, LIMITS.maxCastShift) / 128 / 2 / (1 / strength);
-    if (Math.abs(amount) > 0.01) casts.push(`rm=${round(amount)}`);
-  }
-  const balance = casts.length > 0 ? `colorbalance=${casts.join(':')}` : null;
-  if (balance) notes.push('colour cast neutralised');
-
-  const filter = [levels, balance].filter(Boolean).join(',');
+  const filter = planes.length > 0 ? `format=yuv420p,lutyuv=${planes.join(':')}` : '';
 
   return {
     filter: filter === '' ? null : filter,

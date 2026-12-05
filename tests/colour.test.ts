@@ -77,15 +77,15 @@ describe('deciding what a video needs', () => {
   it('uses only filters the LGPL ffmpeg build has', () => {
     const plan = planColourCorrection(stats({ lumaLow: 60, lumaHigh: 190, saturation: 15, uMean: 140 }));
 
-    expect(plan.filter).not.toMatch(/(^|,)eq=/);
-    expect(plan.filter).toMatch(/^format=yuv420p,lutyuv=y=val\*[\d.]+[-+][\d.]+:u=.+,colorbalance=/);
+    // One cheap pass. colorbalance went through RGB and made encodes time out.
+    expect(plan.filter).toMatch(/^format=yuv420p,lutyuv=y=val\*[\d.]+[-+][\d.]+:u=val\*[^,]+:v=val\*[^,]+$/);
   });
 
   it('neutralises a real colour cast', () => {
     // A blue wash from a screen, or orange from indoor light.
     const plan = planColourCorrection(stats({ uMean: 140 }));
 
-    expect(plan.filter).toMatch(/colorbalance=/);
+    expect(plan.filter).toMatch(/lutyuv=u=val\*1-/);
     expect(plan.reason).toMatch(/cast neutralised/i);
   });
 
@@ -98,7 +98,7 @@ describe('deciding what a video needs', () => {
     // The sign is the entire correctness of this: getting it backwards makes a
     // blue video bluer, and would look like a deliberate style choice.
     const blue = planColourCorrection(stats({ uMean: 145 }));
-    const amount = Number(/bm=(-?[\d.]+)/.exec(blue.filter ?? '')?.[1]);
+    const amount = Number(/u=val\*1([-+][\d.]+)/.exec(blue.filter ?? '')?.[1]);
 
     expect(amount).toBeLessThan(0);
   });

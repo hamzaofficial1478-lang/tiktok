@@ -26,6 +26,9 @@ let db: Database.Database;
 let creators: CreatorsRepository;
 let ledger: LinkLedgerRepository;
 let queued: string[][];
+/** Videos the fake queue fails to download, as a real lookup or a slideshow would. */
+let failing: Set<string>;
+let paused: boolean;
 
 /** Every video @alpha has ever posted, newest first. */
 const catalogue = Array.from({ length: 12 }, (_, i) => `https://www.tiktok.com/@alpha/video/71111111111111111${String(i).padStart(2, '0')}`);
@@ -38,6 +41,8 @@ beforeEach(() => {
   creators = new CreatorsRepository(db);
   ledger = new LinkLedgerRepository(db);
   queued = [];
+  failing = new Set();
+  paused = false;
 });
 
 /**
@@ -67,12 +72,17 @@ function makeRunner(
     addLinks: (urls: readonly string[]) => {
       queued.push([...urls]);
       for (const url of urls) {
+        if (failing.has(awemeOf(url))) continue;
         ledger.record({ awemeId: awemeOf(url), handle: 'alpha', status: 'downloaded' });
       }
       return { batchId: 'b', added: urls.length, duplicatesRemoved: 0, alreadyInQueue: 0, invalid: [], totalFound: urls.length };
     },
     start: () => undefined,
     whenIdle: async () => undefined,
+    isRunning: true,
+    get isPaused(): boolean {
+      return paused;
+    },
   } as unknown as QueueEngine;
 
   const runner = new CreatorRunner({
@@ -112,6 +122,31 @@ describe('a run stops at what the account still owes', () => {
     expect(second.caughtUp).toBe(1);
     expect(second.visited).toBe(0);
     expect(ledger.countForHandle('alpha', 'downloaded')).toBe(3);
+  });
+
+  /**
+   * "Asked for 5, got 4": a picked video that failed, or was a slideshow, was
+   * never replaced. The run now takes the next one down in its place.
+   */
+  it('replaces a video that did not download, without retrying it', async () => {
+    failing.add(awemeOf(catalogue[1] as string));
+    const { runner } = makeRunner();
+
+    const outcome = await runner.run();
+
+    expect(ledger.countForHandle('alpha', 'downloaded')).toBe(3);
+    expect(queued).toEqual([catalogue.slice(0, 3), [catalogue[3]]]);
+    expect(outcome.queued).toBe(4);
+  });
+
+  it('does not keep topping up when the queue is paused', async () => {
+    failing.add(awemeOf(catalogue[0] as string));
+    paused = true;
+    const { runner } = makeRunner();
+
+    await runner.run();
+
+    expect(queued).toHaveLength(1);
   });
 
   it('does not even list an account that owes nothing', async () => {

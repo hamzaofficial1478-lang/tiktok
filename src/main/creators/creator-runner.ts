@@ -133,6 +133,11 @@ export function selectNewVideos(
   return { urls: picked, skipped };
 }
 
+function awemeIdOf(url: string): string {
+  const parsed = parse(url);
+  return parsed.status === 'resolved' ? parsed.awemeId : url;
+}
+
 export class CreatorRunner {
   private running = false;
   private cancelled = false;
@@ -258,7 +263,19 @@ export class CreatorRunner {
       return { queued: 0, caughtUp: false };
     }
 
-    const { urls, skipped } = selectNewVideos(listed, limit, (awemeId) => this.options.ledger.isSettled(awemeId));
+    /**
+     * Ids already handed to the queue this run. A video that fails or turns out
+     * to be a slideshow is not downloaded, and used to leave the run short:
+     * asking for 5 gave 4. Each round replaces the shortfall with the next video
+     * down, and never offers one already tried.
+     */
+    const tried = new Set<string>();
+    const pick = (count: number): ReturnType<typeof selectNewVideos> =>
+      selectNewVideos(listed, count, (awemeId) => tried.has(awemeId) || this.options.ledger.isSettled(awemeId));
+
+    const first = pick(limit);
+    let urls = first.urls;
+    const skipped = first.skipped;
 
     if (urls.length === 0) {
       report({
@@ -282,13 +299,18 @@ export class CreatorRunner {
      * added, and nothing ever read it. Null still means "follow the app
      * setting", so a creator with no override behaves exactly as before.
      */
-    const result = this.options.queue.addLinks(urls, undefined, creator.handle, creator.caption_mode);
-    this.options.creators.recordRun(creator.id, result.added);
-    report({ phase: 'queued', queued: result.added });
+    let queuedTotal = 0;
+    let owed = limit;
+    while (urls.length > 0 && !this.cancelled) {
+      for (const url of urls) tried.add(awemeIdOf(url));
+      const result = this.options.queue.addLinks(urls, undefined, creator.handle, creator.caption_mode);
+      if (result.added === 0) break;
+      queuedTotal += result.added;
+      this.options.creators.recordRun(creator.id, result.added);
+      report({ phase: 'queued', queued: queuedTotal });
 
-    if (result.added > 0) {
       this.options.queue.start();
-      report({ phase: 'downloading', queued: result.added });
+      report({ phase: 'downloading', queued: queuedTotal });
       /**
        * Waiting here is what makes the run sequential.
        *
@@ -296,9 +318,14 @@ export class CreatorRunner {
        * for a queue fed one account at a time means that account is finished.
        */
       await this.options.queue.whenIdle();
+
+      owed -= urls.filter((url) => this.options.ledger.find(awemeIdOf(url))?.status === 'downloaded').length;
+      // A paused or stopped queue is "idle" at once; topping up then would queue the whole account.
+      if (owed <= 0 || !this.options.queue.isRunning || this.options.queue.isPaused) break;
+      urls = pick(owed).urls;
     }
 
-    report({ phase: 'done', queued: result.added });
-    return { queued: result.added, caughtUp: false };
+    report({ phase: 'done', queued: queuedTotal });
+    return { queued: queuedTotal, caughtUp: false };
   }
 }

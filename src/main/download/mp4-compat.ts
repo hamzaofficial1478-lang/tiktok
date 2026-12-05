@@ -1,7 +1,8 @@
-import { closeSync, openSync, readSync, renameSync, rmSync, statSync } from 'node:fs';
+import { closeSync, openSync, readSync, rmSync, statSync } from 'node:fs';
 import type { Logger } from 'pino';
 import { AppError } from '@shared/errors';
 import type { ProbeResult } from '../media/ffprobe';
+import { replaceFile } from '../media/replace-file';
 import type { ProcessRunner } from '../resolve/process-runner';
 
 /**
@@ -398,7 +399,7 @@ export async function makeUploadable(input: MakeUploadableInput): Promise<MakeUp
   let lastError: string | null = null;
 
   for (const encoder of attempts) {
-    rmSync(output, { force: true });
+    await removeWhenFree(output);
 
     const args = [
       '-y',
@@ -456,7 +457,9 @@ export async function makeUploadable(input: MakeUploadableInput): Promise<MakeUp
 
     try {
       const result = await input.runner.run(input.ffmpegPath, args, {
-        timeoutMs: 5 * 60_000,
+        // A software encode of a long 1080p video on a modest laptop takes well
+        // over five minutes; that limit threw away finished-but-slow H.264 work.
+        timeoutMs: encoding ? 15 * 60_000 : 5 * 60_000,
         ...(input.signal ? { signal: input.signal } : {}),
       });
 
@@ -470,7 +473,8 @@ export async function makeUploadable(input: MakeUploadableInput): Promise<MakeUp
         throw new AppError('FFMPEG_FAILED', 'the rewritten file is empty');
       }
 
-      renameSync(output, input.filePath);
+      // Explorer thumbnails and virus scanners briefly lock a fresh video on Windows.
+      await replaceFile(output, input.filePath, { log: input.log });
 
       /**
        * And then check the work, rather than assuming it.
@@ -505,7 +509,7 @@ export async function makeUploadable(input: MakeUploadableInput): Promise<MakeUp
     } catch (err) {
       // An AppError's message is the generic one; ffmpeg's own words are in its detail.
       lastError = err instanceof AppError ? (err.detail ?? err.message) : err instanceof Error ? err.message : String(err);
-      rmSync(output, { force: true });
+      await removeWhenFree(output);
 
       // An abort is the queue stopping, not this encoder being unusable.
       if (input.signal?.aborted) break;
@@ -549,6 +553,25 @@ export async function makeUploadable(input: MakeUploadableInput): Promise<MakeUp
     uploadable: uploadability.ok,
     problems: uploadability.reasons,
   };
+}
+
+/**
+ * Deletes the scratch output, waiting out a killed ffmpeg that still holds it.
+ *
+ * The runner settles a timeout without waiting for the process tree to die, so
+ * on Windows a plain rmSync here threw EPERM, escaped the pass, and lost the
+ * reason. If it is still held after a few seconds it is left, not thrown.
+ */
+async function removeWhenFree(path: string): Promise<void> {
+  for (const wait of [0, 500, 2_000, 5_000]) {
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    try {
+      rmSync(path, { force: true });
+      return;
+    } catch {
+      /* still held */
+    }
+  }
 }
 
 /** A file this cannot parse simply reports no boxes, rather than throwing. */

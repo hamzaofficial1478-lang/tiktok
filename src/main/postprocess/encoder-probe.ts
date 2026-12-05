@@ -24,7 +24,7 @@ import { encoderCandidates, type EncoderChoice } from './encoder';
  *
  * ## How it decides
  *
- * By trying. One frame of black at 64x64 through the real encoder, output
+ * By trying. One frame of black at 1080x1920 through the real encoder, output
  * discarded — a hundred milliseconds, and it initialises exactly the hardware
  * the real encode would. Anything that cannot start is struck off; the first
  * that works is remembered for the rest of the session.
@@ -36,8 +36,12 @@ import { encoderCandidates, type EncoderChoice } from './encoder';
  * failure once per item for the rest of the batch.
  */
 
-/** Black, one frame, tiny — enough to make the encoder open its device. */
-const TEST_INPUT = ['-f', 'lavfi', '-i', 'color=c=black:s=64x64:d=0.1'];
+/**
+ * Black, one frame, at the size a real job encodes. At 64x64 AMD's encoder
+ * refused with "error 5" (out of range), so a working Radeon was struck off and
+ * every video fell to slow software encoding.
+ */
+const TEST_INPUT = ['-f', 'lavfi', '-i', 'color=c=black:s=1080x1920:d=0.1'];
 
 export interface EncoderProbeOptions {
   readonly ffmpegPath: () => string | null;
