@@ -1,6 +1,6 @@
 import { existsSync, rmSync } from 'node:fs';
 import { AppError } from '@shared/errors';
-import { parseProfile } from '@shared/url-parse';
+import { parse, parseProfile } from '@shared/url-parse';
 import type { CreatorDto } from '@shared/ipc/contract';
 import type { CreatorRow } from '../db/repositories/creators';
 import { buildRunPlan } from '../creators/run-plan';
@@ -44,11 +44,21 @@ export function registerQueueHandlers(registry: IpcRegistry, services: AppServic
     const expansion = await services.resolution.profiles.expand(input, {
       ...(limit === undefined ? {} : { limit }),
     });
+    /**
+     * Only what has not been taken yet. Handing back the whole account queued
+     * every old video again, and each one raised an "Already downloaded"
+     * question whose highlighted answer downloads it again.
+     */
+    const urls = expansion.urls.filter((url) => {
+      const parsed = parse(url);
+      return parsed.status !== 'resolved' || !services.repos.linkLedger.isSettled(parsed.awemeId);
+    });
     return {
       handle: expansion.handle,
       profileUrl: expansion.profileUrl,
-      urls: [...expansion.urls],
+      urls,
       truncated: expansion.truncated,
+      alreadyDownloaded: expansion.urls.length - urls.length,
     };
   });
 

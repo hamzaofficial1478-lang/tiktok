@@ -307,6 +307,8 @@ export interface MakeUploadableResult {
   readonly uploadable: boolean | null;
   /** What is still wrong with it, when something is. */
   readonly problems: readonly string[];
+  /** The video filter failed, so the file was finished without it. */
+  readonly filterFailed?: boolean;
 }
 
 /**
@@ -501,11 +503,20 @@ export async function makeUploadable(input: MakeUploadableInput): Promise<MakeUp
         problems: check ? check.reasons : [],
       };
     } catch (err) {
-      lastError = err instanceof Error ? err.message : String(err);
+      // An AppError's message is the generic one; ffmpeg's own words are in its detail.
+      lastError = err instanceof AppError ? (err.detail ?? err.message) : err instanceof Error ? err.message : String(err);
       rmSync(output, { force: true });
 
       // An abort is the queue stopping, not this encoder being unusable.
       if (input.signal?.aborted) break;
+
+      /**
+       * With a filter in the run, the filter is as likely the cause as the
+       * encoder. Blaming the encoder here is how a missing filter took
+       * libopenh264 away from every later video, which then stayed H.265.
+       * Retry without the filter below instead.
+       */
+      if (filter !== null) break;
 
       if (encoder) {
         input.onEncoderFailed?.(encoder.name);
@@ -517,6 +528,15 @@ export async function makeUploadable(input: MakeUploadableInput): Promise<MakeUp
         );
       }
     }
+  }
+
+  // Enhancement is optional; a file Facebook will take is not.
+  if (filter !== null && !input.signal?.aborted) {
+    input.log?.warn(
+      { err: lastError, filter },
+      'the enhancement filter could not run; converting without it so the file still uploads',
+    );
+    return { ...(await makeUploadable({ ...input, videoFilter: undefined })), filterFailed: true };
   }
 
   input.log?.warn(

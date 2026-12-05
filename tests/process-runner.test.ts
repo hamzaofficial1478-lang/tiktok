@@ -1,3 +1,5 @@
+import { realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
 import { ChildProcessRunner } from '@main/resolve/process-runner';
 import { AppError } from '@shared/errors';
@@ -86,6 +88,16 @@ describe('stopping a running process', () => {
     // Immediate, because nothing was spawned — not a minute later when a
     // process nobody could stop finally timed out.
     expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
+  /**
+   * Started at login, the app's own working folder is C:\Windows\System32, and
+   * yt-dlp writes its format-test scratch file into the working folder. Every
+   * lookup then failed with "Permission denied: C:\WINDOWS\system32\tmp….tmp".
+   */
+  it('runs children in the temp folder, not wherever the app was started', async () => {
+    const result = await runner.run(process.execPath, ['-e', 'process.stdout.write(process.cwd())']);
+    expect(realpathSync(result.stdout)).toBe(realpathSync(tmpdir()));
   });
 
   it('leaves an ordinary run completely alone', async () => {

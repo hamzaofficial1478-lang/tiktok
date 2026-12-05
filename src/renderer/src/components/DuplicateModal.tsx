@@ -75,10 +75,11 @@ export function DuplicateModal(): React.JSX.Element | null {
         </dl>
 
         <div className="mt-5 flex flex-wrap gap-2">
-          <Button variant="secondary" onClick={() => void answer('skip')}>
+          {/* Skip is the highlighted answer: an accidental "Download again, apply to all" re-fetches a whole account. */}
+          <Button variant="primary" onClick={() => void answer('skip')}>
             Skip
           </Button>
-          <Button variant="primary" onClick={() => void answer('redownload')}>
+          <Button variant="secondary" onClick={() => void answer('redownload')}>
             Download again
           </Button>
           <Button variant="secondary" onClick={() => void answer('replace')}>

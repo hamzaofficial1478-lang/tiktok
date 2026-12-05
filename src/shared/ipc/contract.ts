@@ -311,6 +311,8 @@ export const invokeContract = {
       profileUrl: z.string(),
       urls: z.array(z.string()),
       truncated: z.boolean(),
+      /** Videos on the account that were already downloaded, left out of `urls`. */
+      alreadyDownloaded: z.number(),
     }),
   },
   /**

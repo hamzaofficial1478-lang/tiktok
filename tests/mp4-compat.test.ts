@@ -664,6 +664,44 @@ describe('falling through to an encoder that works', () => {
     expect(rejected).toEqual(['h264_nvenc']);
   });
 
+  /**
+   * The real failure: the colour filter used `eq`, which the LGPL build lacks.
+   * Every encode failed, libopenh264 was blamed and dropped for the session,
+   * and every later video was kept as H.265, which Facebook refuses.
+   */
+  it('blames the filter, not the encoder, and still converts without it', async () => {
+    const path = hevcFile('bad-filter.mp4');
+    const calls: string[][] = [];
+    const rejected: string[] = [];
+    const runner: ProcessRunner = {
+      run: async (_cmd, args): Promise<ProcessResult> => {
+        calls.push([...args]);
+        if (args.includes('-vf')) {
+          return { stdout: '', stderr: "No such filter: 'eq'", exitCode: 8, timedOut: false };
+        }
+        writeFileSync(outputOf(args), Buffer.alloc(900));
+        return { stdout: '', stderr: '', exitCode: 0, timedOut: false };
+      },
+    };
+
+    const result = await makeUploadable({
+      filePath: path,
+      probe: probeOf(stream({ codecName: 'hevc' })),
+      ffmpegPath: '/fake/ffmpeg',
+      runner,
+      videoFilter: 'eq=contrast=1.2',
+      toH264: { encoders: [{ name: 'libopenh264', args: [] }] },
+      onEncoderFailed: (name) => rejected.push(name),
+    });
+
+    expect(rejected).toEqual([]);
+    expect(result.rewritten).toBe(true);
+    expect(result.filterFailed).toBe(true);
+    const last = calls.at(-1) ?? [];
+    expect(last).not.toContain('-vf');
+    expect(last[last.indexOf('-c:v') + 1]).toBe('libopenh264');
+  });
+
   it('keeps the download untouched when no encoder on the machine works', async () => {
     const path = hevcFile('none.mp4');
     const before = readFileSync(path);

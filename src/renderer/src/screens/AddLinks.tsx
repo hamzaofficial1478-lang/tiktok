@@ -152,6 +152,12 @@ export function AddLinks({
     try {
       // No limit: every video the account has posted.
       const result = await invoke('queue:expandProfile', { input });
+      const skippedNote =
+        result.alreadyDownloaded > 0 ? ` · ${result.alreadyDownloaded} already downloaded, left out` : '';
+      if (result.urls.length === 0) {
+        pushToast({ kind: 'warning', message: `@${result.handle} · nothing new to download${skippedNote}` });
+        return;
+      }
       const fetched = result.urls.join('\n');
 
       setValue((current) => {
@@ -167,7 +173,8 @@ export function AddLinks({
       pushToast({
         kind: 'success',
         message:
-          `@${result.handle} · ${result.urls.length} video${result.urls.length === 1 ? '' : 's'} found` +
+          `@${result.handle} · ${result.urls.length} new video${result.urls.length === 1 ? '' : 's'} found` +
+          skippedNote +
           ` · they will be saved in a folder named ${result.handle}`,
       });
     } catch (err) {

@@ -243,15 +243,17 @@ const round = (n: number): string => n.toFixed(3).replace(/\.?0+$/, '');
 export function planColourCorrection(stats: ColourStats | null, strength = 1): ColourCorrection {
   if (!stats) return { filter: null, reason: 'colour could not be measured; left untouched' };
 
-  const parts: string[] = [];
   const notes: string[] = [];
+  let contrast = 1;
+  let brightness = 0;
+  let saturation = 1;
 
   /**
    * Tonal range: where the picture sits against where it could sit.
    *
-   * Expressed through `eq`'s contrast and brightness rather than `curves`,
-   * because the two are enough for a linear stretch and `eq` is in every
-   * ffmpeg build including the minimal LGPL one this app installs.
+   * A straight-line stretch, applied with `lutyuv` below. Not `eq`: that
+   * filter is GPL-only, absent from the LGPL build this app installs, and
+   * using it made every enhanced encode fail with "No such filter: 'eq'".
    */
   const span = stats.lumaHigh - stats.lumaLow;
   if (span > 1 && 255 - span >= LIMITS.minRangeGain) {
@@ -262,10 +264,10 @@ export function planColourCorrection(stats: ColourStats | null, strength = 1): C
     const shift = (((128 - midpoint) / 255) * strength) / 2;
 
     if (gain > 1.01) {
-      parts.push(`contrast=${round(gain)}`);
+      contrast = gain;
       notes.push(`range ${Math.round(stats.lumaLow)}-${Math.round(stats.lumaHigh)} stretched`);
     }
-    if (Math.abs(shift) > 0.01) parts.push(`brightness=${round(shift)}`);
+    if (Math.abs(shift) > 0.01) brightness = shift;
   }
 
   /**
@@ -279,12 +281,25 @@ export function planColourCorrection(stats: ColourStats | null, strength = 1): C
     const deficit = (LIMITS.flatSaturation - stats.saturation) / LIMITS.flatSaturation;
     const factor = Math.min(LIMITS.maxSaturation, 1 + deficit * 0.5 * strength);
     if (factor > 1.01) {
-      parts.push(`saturation=${round(factor)}`);
+      saturation = factor;
       notes.push(`saturation ${Math.round(stats.saturation)} lifted`);
     }
   }
 
-  const eq = parts.length > 0 ? `eq=${parts.join(':')}` : null;
+  /**
+   * `eq`'s arithmetic, done by `lutyuv`: each plane is a straight line pivoting
+   * on mid-grey. lutyuv clips to 0-255 itself, so no clip() (whose commas would
+   * split the filter chain). `format` first, because the constants assume 8-bit.
+   */
+  const line = (gain: number, lift: number): string => {
+    const offset = 128 * (1 - gain) + lift;
+    return `val*${round(gain)}${offset < 0 ? '-' : '+'}${round(Math.abs(offset))}`;
+  };
+  const planes = [
+    contrast !== 1 || brightness !== 0 ? `y=${line(contrast, brightness * 255)}` : null,
+    saturation !== 1 ? `u=${line(saturation, 0)}:v=${line(saturation, 0)}` : null,
+  ].filter(Boolean);
+  const levels = planes.length > 0 ? `format=yuv420p,lutyuv=${planes.join(':')}` : null;
 
   /**
    * A colour cast, corrected towards neutral rather than towards a guess.
@@ -310,7 +325,7 @@ export function planColourCorrection(stats: ColourStats | null, strength = 1): C
   const balance = casts.length > 0 ? `colorbalance=${casts.join(':')}` : null;
   if (balance) notes.push('colour cast neutralised');
 
-  const filter = [eq, balance].filter(Boolean).join(',');
+  const filter = [levels, balance].filter(Boolean).join(',');
 
   return {
     filter: filter === '' ? null : filter,

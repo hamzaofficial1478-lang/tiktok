@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { basename } from 'node:path';
 import { AppError } from '@shared/errors';
 
@@ -76,7 +77,9 @@ export class ChildProcessRunner implements ProcessRunner {
     return new Promise<ProcessResult>((resolve, reject) => {
       const child = spawn(command, [...args], {
         windowsHide: true,
-        ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+        // Never the app's own working folder: started at login it is C:\Windows\System32,
+        // and yt-dlp writes its format-test scratch file into the working folder on Windows.
+        cwd: options.cwd ?? tmpdir(),
       });
 
       let stdout = '';

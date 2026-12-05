@@ -617,8 +617,13 @@ export class DownloadPipeline implements MediaPipeline {
          * nothing. Saying so on the row is the difference between "Facebook is
          * broken" and "the finishing pass could not convert this one".
          */
-        if (enhanceFilter !== null && !watermarkReEncoded && !compat.rewritten) {
-          log.warn({ reason: compat.reason }, 'enhancement could not be applied; the original video was kept');
+        if (enhanceFilter !== null && !watermarkReEncoded && (!compat.rewritten || compat.filterFailed)) {
+          log.warn(
+            { reason: compat.reason },
+            compat.rewritten
+              ? 'enhancement could not be applied; the video was finished without it'
+              : 'enhancement could not be applied; the original video was kept',
+          );
           stages.failed('finish');
         } else if (compat.uploadable === false) {
           log.warn(

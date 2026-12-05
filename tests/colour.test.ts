@@ -41,7 +41,7 @@ describe('deciding what a video needs', () => {
     // Nothing dark, nothing bright — the single biggest cause of "dull".
     const plan = planColourCorrection(stats({ lumaLow: 60, lumaHigh: 190 }));
 
-    expect(plan.filter).toMatch(/contrast=/);
+    expect(plan.filter).toMatch(/lutyuv=y=val\*/);
     expect(plan.reason).toMatch(/range 60-190 stretched/);
   });
 
@@ -49,7 +49,7 @@ describe('deciding what a video needs', () => {
     const flat = planColourCorrection(stats({ saturation: 15 }));
     const vivid = planColourCorrection(stats({ saturation: 70 }));
 
-    expect(flat.filter).toMatch(/saturation=/);
+    expect(flat.filter).toMatch(/u=val\*[\d.]+[-+][\d.]+:v=val\*/);
     expect(vivid.filter).toBeNull();
   });
 
@@ -57,16 +57,28 @@ describe('deciding what a video needs', () => {
     // Colour that was never recorded cannot be invented, and the failure mode
     // of trying is a video that looks broken rather than dull.
     const plan = planColourCorrection(stats({ saturation: 0 }), 3);
-    const factor = Number(/saturation=([\d.]+)/.exec(plan.filter ?? '')?.[1]);
+    const factor = Number(/u=val\*([\d.]+)/.exec(plan.filter ?? '')?.[1]);
 
     expect(factor).toBeLessThanOrEqual(1.35);
   });
 
   it('never pushes contrast past its cap either', () => {
     const plan = planColourCorrection(stats({ lumaLow: 120, lumaHigh: 135 }), 3);
-    const factor = Number(/contrast=([\d.]+)/.exec(plan.filter ?? '')?.[1]);
+    const factor = Number(/y=val\*([\d.]+)/.exec(plan.filter ?? '')?.[1]);
 
     expect(factor).toBeLessThanOrEqual(1.25);
+  });
+
+  /**
+   * `eq` is GPL-only. In the LGPL ffmpeg this app installs it does not exist,
+   * so every enhanced encode failed, the encoder was blamed, and every video
+   * after it was left as H.265 that Facebook refuses.
+   */
+  it('uses only filters the LGPL ffmpeg build has', () => {
+    const plan = planColourCorrection(stats({ lumaLow: 60, lumaHigh: 190, saturation: 15, uMean: 140 }));
+
+    expect(plan.filter).not.toMatch(/(^|,)eq=/);
+    expect(plan.filter).toMatch(/^format=yuv420p,lutyuv=y=val\*[\d.]+[-+][\d.]+:u=.+,colorbalance=/);
   });
 
   it('neutralises a real colour cast', () => {
@@ -103,7 +115,7 @@ describe('deciding what a video needs', () => {
     const strong = planColourCorrection(stats({ saturation: 20, lumaLow: 50, lumaHigh: 200 }), 1.6);
 
     const sat = (plan: { filter: string | null }): number =>
-      Number(/saturation=([\d.]+)/.exec(plan.filter ?? '')?.[1] ?? '1');
+      Number(/u=val\*([\d.]+)/.exec(plan.filter ?? '')?.[1] ?? '1');
 
     expect(sat(strong)).toBeGreaterThan(sat(auto));
     expect(sat(strong)).toBeLessThanOrEqual(1.35);
