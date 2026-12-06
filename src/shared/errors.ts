@@ -136,8 +136,10 @@ export const ERROR_REGISTRY: Readonly<Record<ErrorCode, ErrorDescriptor>> = {
   },
   REGION_BLOCKED: {
     code: 'REGION_BLOCKED',
-    title: 'Blocked in your region',
-    message: 'TikTok will not serve this video from your location. A proxy can be set in Settings.',
+    title: 'TikTok withheld this post',
+    message:
+      'TikTok will not show this post here: it is limited to some countries or to logged-in viewers. ' +
+      'Other videos are unaffected. Settings → Use cookies from → Firefox lets the app use your TikTok login.',
     autoRetry: false,
     userRetryable: false,
     action: 'none',

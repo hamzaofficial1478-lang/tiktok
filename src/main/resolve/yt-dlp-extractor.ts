@@ -169,18 +169,18 @@ export function ytDlpStrategies(deviceId: string, installId?: string): readonly 
   ];
 
   return [
-    // TikTok's own regional endpoints; availability differs by region, which is
-    // the situation a user would otherwise be told to solve with a proxy.
-    { label: 'mobile app api', args: app('api16-normal-c-useast1a.tiktokv.com') },
-    { label: 'mobile app api (alt region)', args: app('api22-normal-c-useast2a.tiktokv.com') },
     /**
-     * Last, and genuinely different: with no `device_id` and no `app_info`,
-     * `_KNOWN_APP_INFO` is empty, so this skips the app API entirely and goes
-     * straight to the page. Worth keeping precisely because it shares nothing
-     * with the two above — when TikTok's API is the thing refusing, this is
-     * what still works.
+     * Web first, and genuinely different from the two below: with no
+     * `device_id` and no `app_info`, yt-dlp skips the app API and goes straight
+     * to the page. In December 2026 the app API answered every request with an
+     * empty body, and yt-dlp then fell back to this same page anyway, after its
+     * retries and their sleeps. Leading with the app routes made every lookup
+     * and every download pay that dead detour before doing any real work.
      */
     { label: 'web', args: [] },
+    // TikTok's own regional endpoints, kept as fallbacks for when the page fails.
+    { label: 'mobile app api', args: app('api16-normal-c-useast1a.tiktokv.com') },
+    { label: 'mobile app api (alt region)', args: app('api22-normal-c-useast2a.tiktokv.com') },
   ];
 }
 

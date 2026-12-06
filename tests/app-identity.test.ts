@@ -101,14 +101,14 @@ describe('the app_info string', () => {
 });
 
 describe('the routes', () => {
-  it('leads with the app API and keeps the web page as the fallback', () => {
-    // The web page is the route that fails with "Unable to extract universal
-    // data for rehydration"; leading with it made every video pay TikTok's
-    // bot-detection lottery before anything else was tried.
+  it('leads with the web page and keeps the app API as the fallback', () => {
+    // The app API answered every request with an empty body, and yt-dlp then
+    // fell back to the web page anyway, after retries and sleeps. Leading with
+    // it made every lookup and download pay that detour first.
     expect(ytDlpStrategies(DEVICE_ID, INSTALL_ID).map((s) => s.label)).toEqual([
+      'web',
       'mobile app api',
       'mobile app api (alt region)',
-      'web',
     ]);
   });
 
@@ -127,7 +127,7 @@ describe('the routes', () => {
   });
 
   it('passes the pool as a comma-separated list, which is how yt-dlp reads it', () => {
-    const value = extractorArgsOf(ytDlpStrategies(DEVICE_ID, INSTALL_ID)[0]!.args);
+    const value = extractorArgsOf(ytDlpStrategies(DEVICE_ID, INSTALL_ID)[1]!.args);
     const appInfo = /app_info=([^;]+)/.exec(value)?.[1] ?? '';
     expect(appInfo.split(',')).toEqual(appInfoPool(INSTALL_ID));
   });
@@ -135,7 +135,7 @@ describe('the routes', () => {
   it('still sends an install id when none has been minted yet', () => {
     // Reusing the device id is not ideal, but it is strictly better than the
     // field being dropped from the request entirely.
-    const value = extractorArgsOf(ytDlpStrategies(DEVICE_ID)[0]!.args);
+    const value = extractorArgsOf(ytDlpStrategies(DEVICE_ID)[1]!.args);
     expect(value).toContain(`app_info=${DEVICE_ID}/`);
   });
 
@@ -148,7 +148,7 @@ describe('the routes', () => {
   });
 
   it('uses different hostnames for the two app routes', () => {
-    const [first, second] = ytDlpStrategies(DEVICE_ID, INSTALL_ID);
+    const [, first, second] = ytDlpStrategies(DEVICE_ID, INSTALL_ID);
     expect(extractorArgsOf(first!.args)).not.toBe(extractorArgsOf(second!.args));
   });
 });

@@ -181,8 +181,9 @@ export function Settings(): React.JSX.Element {
               ]}
             />
             <p className="mt-2 text-xs text-ink-500">
-              Reads that browser&rsquo;s TikTok cookies so requests carry your own session. Close the browser first —
-              Chrome and Edge lock their cookie database while running.
+              Reads that browser&rsquo;s TikTok cookies so requests carry your own session. On Windows use
+              Firefox: since version 127, Chrome and Edge encrypt cookies in a way yt-dlp cannot read. Close the
+              browser first.
             </p>
           </Field>
 

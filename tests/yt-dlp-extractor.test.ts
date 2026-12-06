@@ -447,13 +447,12 @@ describe('multiple routes to TikTok', () => {
       (strategy) => new YtDlpExtractor({ binaryPath: '/fake', runner: capturing([]).runner, strategy }).name,
     );
 
-    // App API first, web last: the web page is the route TikTok gates with
-    // bot detection, and leading with it made every video pay that lottery
-    // before anything else was tried.
+    // Web first: the app API now answers with an empty body and yt-dlp falls
+    // back to the web page anyway, so leading with it only added a detour.
     expect(names).toEqual([
+      'yt-dlp (web)',
       'yt-dlp (mobile app api)',
       'yt-dlp (mobile app api (alt region))',
-      'yt-dlp (web)',
     ]);
     // Distinct names matter: the chain logs which extractor failed, and three
     // identically named ones would make that log useless.

@@ -44,7 +44,18 @@ const RULES: readonly Rule[] = [
   // --- Structured signals from the extractor -----------------------------
   { pattern: /status code 10216\b/i, code: 'VIDEO_PRIVATE', why: 'private post' },
   { pattern: /status code 10222\b/i, code: 'VIDEO_PRIVATE', why: 'private account' },
-  { pattern: /IP address is blocked/i, code: 'REGION_BLOCKED', why: 'IP blocked from this post' },
+  {
+    // TikTok's status 10204, which yt-dlp words as an IP ban. It is per post, not
+    // per connection: the same posts were refused from a US server, while other
+    // videos downloaded fine from the same connection minutes later.
+    pattern: /IP address is blocked/i,
+    code: 'REGION_BLOCKED',
+    why: 'post withheld from this viewer (status 10204)',
+    detail:
+      'TikTok will not show this post to a viewer who is not logged in (status 10204). ' +
+      'Your connection is fine; other videos still download. To get it, log in to TikTok in Firefox ' +
+      'and set Settings → Use cookies from → Firefox.',
+  },
 
   // --- Availability ------------------------------------------------------
   { pattern: /\bprivate (?:video|post|account)\b|\bis private\b/i, code: 'VIDEO_PRIVATE', why: 'private' },
