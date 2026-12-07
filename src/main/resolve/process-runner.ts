@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { basename } from 'node:path';
 import { AppError } from '@shared/errors';
@@ -74,14 +74,11 @@ export class ChildProcessRunner implements ProcessRunner {
       throw new AppError('CANCELLED', `${basename(command)} was stopped before it finished`);
     }
 
-    return new Promise<ProcessResult>((resolve, reject) => {
-      const child = spawn(command, [...args], {
-        windowsHide: true,
-        // Never the app's own working folder: started at login it is C:\Windows\System32,
-        // and yt-dlp writes its format-test scratch file into the working folder on Windows.
-        cwd: options.cwd ?? tmpdir(),
-      });
+    // Never the app's own working folder: started at login it is C:\Windows\System32,
+    // and yt-dlp writes its format-test scratch file into the working folder on Windows.
+    const child = await start(command, args, options.cwd ?? tmpdir(), options.signal);
 
+    return new Promise<ProcessResult>((resolve, reject) => {
       let stdout = '';
       let stderr = '';
       let stdoutBytes = 0;
@@ -140,6 +137,8 @@ export class ChildProcessRunner implements ProcessRunner {
         fail(new AppError('CANCELLED', `${basename(command)} was stopped before it finished`));
       };
       options.signal?.addEventListener('abort', onAbort, { once: true });
+      // Starting is awaited, so the stop may already have come and gone; the listener above won't fire for it.
+      if (options.signal?.aborted) onAbort();
 
       child.stdout.setEncoding('utf8');
       child.stdout.on('data', (chunk: string) => {
@@ -174,5 +173,28 @@ export class ChildProcessRunner implements ProcessRunner {
 
       child.on('close', (exitCode) => finish({ stdout, stderr, exitCode, timedOut }));
     });
+  }
+}
+
+/**
+ * Start the program, trying twice more if Windows refuses.
+ *
+ * Node throws (not emits) for Windows errors it has no name for, as "spawn UNKNOWN":
+ * low memory and an antivirus holding the .exe are the usual causes, and both pass.
+ */
+async function start(command: string, args: readonly string[], cwd: string, signal?: AbortSignal): Promise<ChildProcessWithoutNullStreams> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return spawn(command, [...args], { windowsHide: true, cwd });
+    } catch (err) {
+      if (attempt === 3 || signal?.aborted) {
+        throw new AppError(
+          'EXTRACTOR_FAILED',
+          `Windows would not start ${basename(command)} (${err instanceof Error ? err.message : String(err)})`,
+          { cause: err },
+        );
+      }
+      await new Promise((r) => setTimeout(r, attempt * 1_500));
+    }
   }
 }

@@ -92,7 +92,16 @@ export async function verifyDownload(input: VerifyInput): Promise<VerifyResult> 
     return { sizeBytes, probe: null, degraded: true, hasAudio: null, hasVideo: null };
   }
 
-  const probe = await input.ffprobe.probe(input.filePath, input.signal);
+  let probe: ProbeResult;
+  try {
+    probe = await input.ffprobe.probe(input.filePath, input.signal);
+  } catch (err) {
+    // ffprobe not starting says nothing about the file: keep the download, don't delete it.
+    if (err instanceof AppError && err.code === 'EXTRACTOR_FAILED') {
+      return { sizeBytes, probe: null, degraded: true, hasAudio: null, hasVideo: null };
+    }
+    throw err;
+  }
 
   const hasVideo = probe.streams.some((s) => s.codecType === 'video');
   const hasAudio = probe.streams.some((s) => s.codecType === 'audio');

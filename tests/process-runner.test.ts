@@ -100,6 +100,23 @@ describe('stopping a running process', () => {
     expect(realpathSync(result.stdout)).toBe(realpathSync(tmpdir()));
   });
 
+  // Node throws "spawn UNKNOWN" for Windows errors it has no name for; a cwd that is a
+  // file is the same kind of throw on Linux ("spawn ENOTDIR").
+  it.skipIf(process.platform === 'win32')('retries a program Windows will not start, then says which one', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const run = runner.run(process.execPath, ['-v'], { cwd: __filename });
+      const settled = expect(run).rejects.toMatchObject({
+        code: 'EXTRACTOR_FAILED',
+        detail: expect.stringMatching(/^Windows would not start node(\.exe)? \(spawn ENOTDIR\)$/),
+      });
+      await vi.runAllTimersAsync();
+      await settled;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('leaves an ordinary run completely alone', async () => {
     const result = await runner.run(process.execPath, ['-e', 'process.stdout.write("ok")']);
     expect(result.exitCode).toBe(0);

@@ -13,6 +13,7 @@ import {
 import { verifyDownload } from '@main/download/verify';
 import { checkSpace, formatBytes } from '@main/download/disk-space';
 import { Ffprobe } from '@main/media/ffprobe';
+import { AppError } from '@shared/errors';
 import type { ProcessResult, ProcessRunner } from '@main/resolve/process-runner';
 import type { StreamCandidate, VideoMetadata } from '@main/resolve/types';
 
@@ -397,6 +398,19 @@ describe('verification (section 9 step 7)', () => {
     // Refusing every download because a sidecar is missing would be worse.
     expect(result.degraded).toBe(true);
     expect(result.sizeBytes).toBe(2_048);
+  });
+
+  it('keeps the file when ffprobe itself will not start', async () => {
+    // "spawn UNKNOWN" on Windows: a verdict on the machine, not on the download.
+    const runner = { run: vi.fn().mockRejectedValue(new AppError('EXTRACTOR_FAILED', 'Windows would not start ffprobe.exe')) };
+    const result = await verifyDownload({
+      filePath,
+      expectedDurationMs: 12_000,
+      audioOnly: false,
+      ffprobe: new Ffprobe({ binaryPath: '/fake/ffprobe', runner }),
+    });
+    expect(result.degraded).toBe(true);
+    expect(existsSync(filePath)).toBe(true);
   });
 
   it('requires an audio stream when audio-only was requested', async () => {
