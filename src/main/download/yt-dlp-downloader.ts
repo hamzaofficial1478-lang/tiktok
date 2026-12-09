@@ -196,9 +196,9 @@ function locateProduced(candidates: readonly (string | null)[]): string | null {
 /**
  * Runs yt-dlp against the canonical URL, then moves the result onto the `.part`.
  *
- * `--no-part` stops yt-dlp adding a second suffix of its own, and `--continue`
- * resumes the work file, so an interrupted transfer picks up where it stopped
- * rather than starting the video again. The final name is created by
+ * yt-dlp keeps its own `.part` while a transfer is in flight, and `--continue`
+ * resumes it, so an interrupted transfer picks up where it stopped rather than
+ * starting the video again. The final name is created by
  * `commitPart` after verification and at no other point.
  */
 export async function downloadWithYtDlp(options: YtDlpDownloadOptions): Promise<DownloadOutcome> {
@@ -208,7 +208,7 @@ export async function downloadWithYtDlp(options: YtDlpDownloadOptions): Promise<
   const partPath = partPathFor(options.targetPath);
   const workPath = workPathFor(options.targetPath);
   mkdirSync(dirname(options.targetPath), { recursive: true });
-  const resumedFrom = existsSync(workPath) ? statSync(workPath).size : 0;
+  const resumedFrom = existsSync(`${workPath}.part`) ? statSync(`${workPath}.part`).size : 0;
   // Captured before anything runs: see locateProduced.
   const targetExisted = existsSync(options.targetPath);
 
@@ -262,7 +262,12 @@ async function attemptDownload(
     '--ignore-config',
     '--no-warnings',
     '--no-playlist',
-    '--no-part',
+    /**
+     * No `--no-part`. Without yt-dlp's own `.part` it cannot tell a finished file
+     * from a half one, so a retry asked TikTok for the bytes after a complete
+     * video or audio piece and got "HTTP Error 416: Range not satisfiable", every
+     * time. With it, finished pieces are reused and merged.
+     */
     '--continue',
     '--no-mtime',
     /**

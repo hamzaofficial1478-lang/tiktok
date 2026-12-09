@@ -178,8 +178,8 @@ describe('invoking yt-dlp', () => {
     });
 
     const call = args[0] ?? [];
-    // Without --no-part yt-dlp adds a suffix of its own on top of ours.
-    expect(call).toContain('--no-part');
+    // --no-part made a retry over a finished piece fail with HTTP 416.
+    expect(call).not.toContain('--no-part');
     expect(call).toContain('--continue');
     expect(outcome.partPath).toBe(join(dir, 'v.mp4.part'));
     expect(outcome.bytes).toBe(4_096);
@@ -248,7 +248,7 @@ describe('invoking yt-dlp', () => {
   });
 
   it('reports what it resumed from', async () => {
-    writeFileSync(join(dir, 'v.mp4.download'), Buffer.alloc(1_024));
+    writeFileSync(join(dir, 'v.mp4.download.part'), Buffer.alloc(1_024));
     const { runner } = runnerThat((a) => {
       writeFileSync(outputOf(a), Buffer.alloc(8_192));
     });
@@ -378,8 +378,7 @@ describe('the incident: one video, three files', () => {
         // by plain text, not an escaped percent followed by a field.
         const written = template.replace(/%%|%\(\w+\)s/g, (match) => (match === '%%' ? '%' : 'FIELD'));
         writeFileSync(written, Buffer.alloc(6_000));
-        // --no-part means yt-dlp adds no suffix of its own, and then undoes a
-        // trailing `.part` it assumes it must have added itself.
+        // yt-dlp undoes a trailing `.part` it assumes it must have added itself.
         const destination = written.endsWith('.part') ? written.slice(0, -'.part'.length) : written;
         if (destination !== written) renameSync(written, destination);
         return { stdout: `dlfile:${destination}\n`, stderr: '', exitCode: 0, timedOut: false };
@@ -434,14 +433,14 @@ describe('the incident: one video, three files', () => {
 
 describe('failures', () => {
   it('keeps the partial when the transfer fails, so a retry resumes', async () => {
-    writeFileSync(join(dir, 'v.mp4.download'), Buffer.alloc(2_048));
+    writeFileSync(join(dir, 'v.mp4.download.part'), Buffer.alloc(2_048));
     const { runner } = runnerThat(() => ({ exitCode: 1, stderr: 'ERROR: unable to download video data' }));
 
     await expect(
       downloadWithYtDlp({ ...base, binaryPath: '/fake/yt-dlp', runner, targetPath: join(dir, 'v.mp4') }),
     ).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
 
-    expect(existsSync(join(dir, 'v.mp4.download'))).toBe(true);
+    expect(existsSync(join(dir, 'v.mp4.download.part'))).toBe(true);
   });
 
   it('does not claim success when yt-dlp exits 0 having written nothing', async () => {

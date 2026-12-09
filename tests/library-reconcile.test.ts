@@ -89,7 +89,13 @@ describe('scanning the output folder', () => {
   it('ignores a transfer that has not finished', () => {
     const { items } = scanDownloads('/out', {
       fs: fakeFs({
-        '/out': [`001 - a - ${ID_A}.mp4.part`, `002 - a - ${ID_B}.mp4.download`, `003 - a - ${ID_C}.mp4`],
+        '/out': [
+          `001 - a - ${ID_A}.mp4.part`,
+          `002 - a - ${ID_B}.mp4.download`,
+          `002 - a - ${ID_B}.mp4.download.fbytevc1_1080p_576131-0.mp4`,
+          `002 - a - ${ID_B}.mp4.download.faudio.mp3`,
+          `003 - a - ${ID_C}.mp4`,
+        ],
       }),
     });
 

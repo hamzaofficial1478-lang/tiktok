@@ -202,6 +202,8 @@ export function scanDownloads(
 
       if (!entry.isFile) continue;
       if (!MEDIA_EXTENSIONS.has(extensionOf(entry.name))) continue;
+      // yt-dlp's unmerged pieces ("….mp4.download.faudio.mp3") are not a finished video.
+      if (entry.name.includes('.download.')) continue;
 
       const awemeId = awemeIdFromName(entry.name);
       if (awemeId) items.push({ awemeId, filePath: path, handle });
