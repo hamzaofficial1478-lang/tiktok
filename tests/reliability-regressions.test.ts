@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import pino from 'pino';
-import { awemeIdFor, createHarness, makeUrl, seedHistory, type Harness } from './helpers/queue-fixtures';
+import { awemeIdFor, createHarness, makeUrl, resolvedVideo, seedHistory, type Harness } from './helpers/queue-fixtures';
+import { AppError } from '@shared/errors';
 import type { PipelineInput } from '@main/queue/types';
 import { DownloadPipeline } from '@main/download/pipeline';
 import { Ffprobe } from '@main/media/ffprobe';
@@ -152,7 +153,7 @@ describe('download reliability regressions', () => {
     const runner: ProcessRunner = { run: async (command, args) => {
       calls.push({ command, args });
       const output = command === 'yt-dlp' ? args[args.indexOf('-o') + 1]! : args.at(-1)!;
-      writeFileSync(output, Buffer.alloc(command === 'yt-dlp' ? 2048 : 4096));
+      if (args[0] !== '-version') writeFileSync(output, Buffer.alloc(command === 'yt-dlp' ? 2048 : 4096));
       return { stdout: '', stderr: '', exitCode: 0, timedOut: false };
     } };
     const pipeline = new DownloadPipeline({ config: () => config, runner,
@@ -173,5 +174,41 @@ describe('download reliability regressions', () => {
     expect(finish[finish.indexOf('-vf') + 1]).toContain('unsharp=');
     expect(finish[finish.indexOf('-b:v') + 1]).toBe('18000000');
     expect(harness.downloads.listLibrary().entries[0]?.file_size).toBe(4096);
+  });
+
+  /**
+   * ffmpeg on disk but refused by Windows ("spawn UNKNOWN"), while yt-dlp still runs.
+   * Choosing the picture-only 1080p left the picture and the sound as two files.
+   */
+  it('takes the stream that already has its sound when Windows will not start ffmpeg', async () => {
+    directory = mkdtempSync(join(tmpdir(), 'reliability-'));
+    const config = { ...DEFAULT_CONFIG, outputDir: directory, forceH264: false, sharpen: 'off' as const,
+      colourCorrection: 'off' as const, captions: { ...DEFAULT_CONFIG.captions, mode: 'off' as const } };
+    const formats: string[] = [];
+    const runner: ProcessRunner = { run: async (command, args) => {
+      if (command !== 'yt-dlp') throw new AppError('EXTRACTOR_FAILED', 'Windows would not start ffmpeg.exe (spawn UNKNOWN)');
+      formats.push(args[args.indexOf('-f') + 1]!);
+      writeFileSync(args[args.indexOf('-o') + 1]!, Buffer.alloc(2048));
+      return { stdout: '', stderr: '', exitCode: 0, timedOut: false };
+    } };
+    const stream = resolvedVideo('0').streams[0]!;
+    const extractor = { name: 'fake', isAvailable: async () => true, resolve: async (url: string) => ({
+      ...resolvedVideo(/\/(\d{15,21})/.exec(url)![1]!),
+      streams: [
+        { ...stream, id: 'bytevc1_1080p-0', codec: 'h265', hasAudio: false },
+        { ...stream, id: 'audio', kind: 'audio' as const, width: null, height: null, codec: 'mp3' },
+        { ...stream, id: 'h264_720p-0', width: 720, height: 1280 },
+      ],
+    }) };
+    const pipeline = new DownloadPipeline({ config: () => config, runner,
+      ffprobe: new Ffprobe({ binaryPath: null, runner }), ffmpegPath: () => 'ffmpeg.exe',
+      ytDlpPath: () => 'yt-dlp', log: pino({ level: 'silent' }), capabilities: () => EMPTY_CAPABILITIES,
+    });
+    harness = createHarness({ engineOverrides: { pipeline, extractor } });
+    harness.engine.addLinks([makeUrl(1)]);
+    harness.engine.start();
+    await harness.engine.whenIdle();
+    expect(formats).toEqual(['h264_720p-0']);
+    expect(harness.engine.getSnapshot()[0]?.status).toBe('completed');
   });
 });

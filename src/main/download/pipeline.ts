@@ -165,7 +165,7 @@ export class DownloadPipeline implements MediaPipeline {
       watermarkMode: config.watermarkMode,
       // Joining a video-only stream to its audio is ffmpeg's job, so without
       // ffmpeg the selector must not choose one it cannot assemble.
-      canMerge: this.options.ffmpegPath() !== null,
+      canMerge: await this.ffmpegStarts(log),
       forceH264: config.forceH264,
     });
     log.info({ stream: selection.stream.id, strategy: selection.strategy }, selection.reason);
@@ -757,6 +757,19 @@ export class DownloadPipeline implements MediaPipeline {
    * must be discarded whole, because half-believing it would skip the watermark
    * and caption passes on a video that is about to be downloaded fresh.
    */
+  /**
+   * On disk is not enough: Windows can refuse to start ffmpeg ("spawn UNKNOWN") while
+   * yt-dlp still runs. yt-dlp then saves the picture and the sound as two files.
+   */
+  private async ffmpegStarts(log: Logger): Promise<boolean> {
+    const path = this.options.ffmpegPath();
+    if (!path) return false;
+    const result = await this.options.runner.run(path, ['-version'], { timeoutMs: 15_000 }).catch(() => null);
+    if (result?.exitCode === 0) return true;
+    log.warn('Windows would not start ffmpeg; taking a stream that already has its sound');
+    return false;
+  }
+
   private async reopen(
     input: PipelineInput,
     config: AppConfig,

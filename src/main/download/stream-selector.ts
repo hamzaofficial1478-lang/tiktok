@@ -190,8 +190,7 @@ export function selectStream(streams: readonly StreamCandidate[], options: Selec
         strategy: muxed.watermarked ? 'raw' : 'clean_source',
         reason:
           `${describe(muxed)} with its own audio — the higher ${describe(preferred)} stream is video-only and ` +
-          'joining it to the sound needs ffmpeg, which is not installed. Install ffmpeg in Settings to get the ' +
-          'larger picture as well as the sound.',
+          'joining it to the sound needs ffmpeg, which is not installed or which Windows would not start.',
       };
     }
   }
