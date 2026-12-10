@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { AppError } from '@shared/errors';
 import type { Logger } from 'pino';
 import type { ProcessRunner } from '../resolve/process-runner';
@@ -426,11 +426,9 @@ async function attemptDownload(
     );
   }
 
-  const produced = locateProduced([
-    paths.workPath,
-    printedPath,
-    paths.targetExisted ? null : options.targetPath,
-  ]);
+  const produced =
+    locateProduced([paths.workPath, printedPath, paths.targetExisted ? null : options.targetPath]) ??
+    (await joinPieces(options, paths.workPath));
 
   if (!produced) {
     throw new AppError('DOWNLOAD_INCOMPLETE', 'yt-dlp reported success but wrote no file');
@@ -459,4 +457,44 @@ async function attemptDownload(
 
   options.onProgress({ bytesDone: bytes, bytesTotal: bytes, speed: null, etaMs: 0 });
   return { partPath: paths.partPath, bytes, resumedFrom };
+}
+
+/**
+ * Joins the picture and the sound when yt-dlp left them as two files.
+ *
+ * yt-dlp treats ffmpeg as missing if it cannot start it even once, and then
+ * skips the join without failing: it warns (warnings are off) and exits 0 with
+ * "….download.f<video>.mp4" and "….download.f<audio>.mp3" on disk. That read as
+ * "yt-dlp reported success but wrote no file". Our runner retries a refused start.
+ */
+async function joinPieces(options: YtDlpDownloadOptions, workPath: string): Promise<string | null> {
+  const ids = options.formatId.split('+');
+  if (ids.length !== 2 || !options.ffmpegPath) return null;
+  const folder = dirname(workPath);
+  const names = readdirSync(folder);
+  const [video, audio] = ids.map((id) => {
+    const name = names.find((n) => n.startsWith(`${basename(workPath)}.f${id}.`) && !n.endsWith('.part'));
+    return name ? join(folder, name) : null;
+  });
+  if (!video || !audio) return null;
+
+  options.log?.warn({ video, audio }, 'yt-dlp left the picture and sound apart; joining them here');
+  const fail = (why: string, cause?: unknown): AppError =>
+    new AppError('FFMPEG_FAILED', `could not join the picture and the sound (${why}); both are kept for a retry`, { cause });
+  const result = await options.runner
+    .run(options.ffmpegPath, [
+      '-y', '-v', 'error', '-i', video, '-i', audio,
+      '-map', '0:v:0', '-map', '1:a:0', '-c', 'copy', '-movflags', '+faststart', '-f', 'mp4', workPath,
+    ], { timeoutMs: 5 * 60_000, signal: options.signal })
+    .catch((err: unknown) => {
+      if (options.signal.aborted) throw err;
+      throw fail(err instanceof AppError ? (err.detail ?? err.message) : String(err), err);
+    });
+  if (result.exitCode !== 0) {
+    rmSync(workPath, { force: true });
+    throw fail(result.stderr.trim().split('\n').pop() || (result.timedOut ? 'timed out' : `ffmpeg exited ${result.exitCode}`));
+  }
+  rmSync(video, { force: true });
+  rmSync(audio, { force: true });
+  return workPath;
 }

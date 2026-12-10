@@ -431,6 +431,49 @@ describe('the incident: one video, three files', () => {
   });
 });
 
+/**
+ * yt-dlp skips the join, without failing, when it cannot start ffmpeg itself:
+ * exit 0, a printed path that does not exist, and the two pieces left on disk.
+ */
+describe('picture and sound left apart', () => {
+  const apart = (ffmpeg: Partial<ProcessResult>) =>
+    runnerThat((a) => {
+      if (!a.includes('--ignore-config')) {
+        if (ffmpeg.exitCode === 0) writeFileSync(a[a.length - 1] as string, Buffer.alloc(5_000));
+        return ffmpeg;
+      }
+      const out = outputOf(a);
+      writeFileSync(`${out}.fbytevc1_1080p-0.mp4`, Buffer.alloc(4_000));
+      writeFileSync(`${out}.faudio.mp3`, Buffer.alloc(1_000));
+      return { stdout: `dlfile:${out}.mp4\n` };
+    });
+  const options = () => ({
+    ...base, binaryPath: '/fake/yt-dlp', formatId: 'bytevc1_1080p-0+audio', ffmpegPath: '/fake/ffmpeg',
+    targetPath: join(dir, 'v.mp4'),
+  });
+
+  it('joins them itself instead of reporting that no file was written', async () => {
+    const { runner, args } = apart({ exitCode: 0 });
+
+    const outcome = await downloadWithYtDlp({ ...options(), runner });
+
+    expect(args[1]).toEqual(expect.arrayContaining(['-map', '0:v:0', '-map', '1:a:0', '-c', 'copy']));
+    expect(outcome.partPath).toBe(join(dir, 'v.mp4.part'));
+    expect(statSync(outcome.partPath).size).toBe(5_000);
+    expect(readdirSync(dir)).toEqual(['v.mp4.part']);
+  });
+
+  it('keeps both pieces for a retry when the join fails', async () => {
+    const { runner } = apart({ exitCode: 1, stderr: 'Invalid data found' });
+
+    await expect(downloadWithYtDlp({ ...options(), runner })).rejects.toMatchObject({
+      code: 'FFMPEG_FAILED',
+      detail: expect.stringContaining('Invalid data found'),
+    });
+    expect(readdirSync(dir).sort()).toEqual(['v.mp4.download.faudio.mp3', 'v.mp4.download.fbytevc1_1080p-0.mp4']);
+  });
+});
+
 describe('failures', () => {
   it('keeps the partial when the transfer fails, so a retry resumes', async () => {
     writeFileSync(join(dir, 'v.mp4.download.part'), Buffer.alloc(2_048));
